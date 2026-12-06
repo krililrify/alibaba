@@ -1,3 +1,29 @@
+## Tencent Cloud support
+
+Use the separate `tencent.sh` entry point. The existing `install.sh` remains Alibaba-only.
+
+As root, download and inspect without changing the server:
+
+```bash
+curl -fSL https://raw.githubusercontent.com/krililrify/alibaba/main/tencent.sh -o /tmp/tencent-cleaner.sh && bash /tmp/tencent-cleaner.sh --inspect
+```
+
+To remove BaradAgent, Sgagent and YunJing using their locally installed official uninstallers:
+
+```bash
+bash /tmp/tencent-cleaner.sh --apply
+```
+
+Host metrics and security features relying on these agents will stop. TAT, rel_nodeclient, cloud-init, SSH and unrelated qcloud files are preserved. Unknown processes require executable-path and service inspection.
+
+The script runs each uninstaller from its own directory, saves private logs in `/var/tmp/tencent-cleanup.*`, and returns nonzero on uninstall failure or checked residuals. It does not force-delete the qcloud directory, edit shared cron files or bypass uninstall protection. Disable uninstall protection in the cloud console if required, then retry. Checks cover listed agent paths, known service names and startup references, rather than every Tencent component.
+
+Validated with syntax and argument checks only; actual removal has not yet been tested on a Tencent instance.
+
+Official references: [Monitoring uninstall](https://cloud.tencent.com/document/product/248/53584), [Host security uninstall](https://cloud.tencent.com/document/product/296/12236).
+
+---
+
 # Alibaba Cloud Cleaner
 
 A one-click cleaner for pre-installed Alibaba Cloud host-level agents on ECS instances.
