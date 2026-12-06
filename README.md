@@ -1,3 +1,40 @@
+## 腾讯云支持（新增）
+
+腾讯云使用独立入口 `tencent.sh`，原有 `install.sh` 仍只处理阿里云。
+
+### 先检测（不修改服务器）
+
+以 root 执行：
+
+```bash
+curl -fSL https://raw.githubusercontent.com/krililrify/alibaba/main/tencent.sh -o /tmp/tencent-cleaner.sh && bash /tmp/tencent-cleaner.sh --inspect
+```
+
+### 卸载云监控与主机安全
+
+```bash
+bash /tmp/tencent-cleaner.sh --apply
+```
+
+支持本机官方卸载程序：
+- BaradAgent：`/usr/local/qcloud/monitor/barad/admin/uninstall.sh`
+- Sgagent：`/usr/local/qcloud/stargate/admin/uninstall.sh`
+- YunJing（YDService / YDLive）：`/usr/local/qcloud/YunJing/uninst.sh` 或 `/var/lib/qcloud/YunJing/uninst.sh`
+
+卸载后会失去相应主机指标上报和主机安全能力；平台基础监控可能仍存在。
+脚本从卸载程序所在目录运行，日志保存于权限受限的 `/var/tmp/tencent-cleanup.*`。
+程序失败或检测到进程、目录、已知服务和启动引用残留时返回非零，不会强行删除整个 `/usr/local/qcloud`、修改共享 cron 或绕过防卸载保护。需要时在腾讯云控制台关闭防卸载后重试。
+未发现目标组件时可重复执行。检查仅覆盖列出的路径、服务名和启动引用，不代表识别了所有腾讯云组件。
+
+默认保留 TAT 自动化助手、`rel_nodeclient` 和其他未知组件，也保留 cloud-init、SSH、网络配置。进程名称本身不足以确认归属，未知组件需先核对实际可执行路径和 systemd unit。
+当前只完成静态语法及参数检查，尚未在真实腾讯云实例上验证卸载。
+
+官方参考：
+- [卸载云监控组件](https://cloud.tencent.com/document/product/248/53584)
+- [主机安全安装与卸载](https://cloud.tencent.com/document/product/296/12236)
+
+---
+
 # Alibaba Cloud Cleaner
 
 一键清理 Alibaba Cloud ECS 中预装的主机级 Agent。
