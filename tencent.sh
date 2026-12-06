@@ -46,7 +46,7 @@ for script in "${scripts[@]}"; do
     [[ -f $script ]] || continue
     # Run from the vendor script's own directory for relative-path compatibility.
     name=${script#/}; name=${name//\//_}
-    if (cd -- "${script%/*}" && bash "./${script##*/}") > "$logdir/$name.log" 2>&1; then
+    if (cd -- "${script%/*}" && "./${script##*/}") > "$logdir/$name.log" 2>&1; then
         echo "Uninstaller exited successfully: $script"
     else
         echo "Uninstaller failed: $script (see log; use cloud console if uninstall protection is enabled)"
