@@ -1,208 +1,103 @@
-## 腾讯云支持（新增）
+# 云服务器 Agent 清理工具
 
-腾讯云使用独立入口 `tencent.sh`，原有 `install.sh` 仍只处理阿里云。
+统一清理阿里云 ECS、腾讯云 CVM / 轻量应用服务器中受支持的主机 Agent。
+以 root 执行同一条命令，自动检测本机已安装组件，再调用对应清理流程。
 
-### 先检测（不修改服务器）
-
-以 root 执行：
-
-```bash
-curl -fSL https://raw.githubusercontent.com/krililrify/alibaba/main/tencent.sh -o /tmp/tencent-cleaner.sh && bash /tmp/tencent-cleaner.sh --inspect
-```
-
-### 卸载云监控与主机安全
-
-```bash
-bash /tmp/tencent-cleaner.sh --apply
-```
-
-支持本机官方卸载程序：
-- BaradAgent：`/usr/local/qcloud/monitor/barad/admin/uninstall.sh`
-- Sgagent：`/usr/local/qcloud/stargate/admin/uninstall.sh`
-- YunJing（YDService / YDLive）：`/usr/local/qcloud/YunJing/uninst.sh` 或 `/var/lib/qcloud/YunJing/uninst.sh`
-
-卸载后会失去相应主机指标上报和主机安全能力；平台基础监控可能仍存在。
-脚本从卸载程序所在目录运行，日志保存于权限受限的 `/var/tmp/tencent-cleanup.*`。
-程序失败或检测到进程、目录、已知服务和启动引用残留时返回非零，不会强行删除整个 `/usr/local/qcloud`、修改共享 cron 或绕过防卸载保护。需要时在腾讯云控制台关闭防卸载后重试。
-未发现目标组件时可重复执行。检查仅覆盖列出的路径、服务名和启动引用，不代表识别了所有腾讯云组件。
-
-默认保留 TAT 自动化助手、`rel_nodeclient` 和其他未知组件，也保留 cloud-init、SSH、网络配置。进程名称本身不足以确认归属，未知组件需先核对实际可执行路径和 systemd unit。
-当前只完成静态语法及参数检查，尚未在真实腾讯云实例上验证卸载。
-
-官方参考：
-- [卸载云监控组件](https://cloud.tencent.com/document/product/248/53584)
-- [主机安全安装与卸载](https://cloud.tencent.com/document/product/296/12236)
-
----
-
-# Alibaba Cloud Cleaner
-
-一键清理 Alibaba Cloud ECS 中预装的主机级 Agent。
-
-如果你购买了 Alibaba Cloud ECS，但不需要 CloudMonitor、Security Center、Cloud Assistant 等主机 Agent，可以使用本脚本进行检测、卸载和残留清理。
-
-## ✨ 功能
-
-本项目主要清理以下 Alibaba Cloud 主机 Agent：
-
-* Alibaba Cloud Security Center / Aegis
-* Alibaba CloudMonitor Agent
-* Alibaba Cloud Assistant
-* Logtail / LoongCollector（如果已安装）
-
-脚本按 8 个阶段执行检测、停止/禁用、官方卸载尝试、属性解除、精确进程终止、文件清理、systemd/cron 清理和最终验证。最终验证失败时会列出残留并以非零状态退出；只有确认没有受检 Agent 残留时才输出 `Alibaba Cloud Agent Cleanup: SUCCESS`。
-
-**Aegis 自保护说明：** 脚本会优先运行本机可用的官方卸载程序；如果没有则尝试从阿里云官方地址取得卸载脚本。官方卸载失败后仍会继续清理和验证。脚本会检查并尝试解除 Agent 目录上的 immutable (`i`) / append-only (`a`) 属性，再精确停止 Aegis 进程。如果内核、自保护或权限仍阻止停止/删除，最终结果会是 `FAILED / RESIDUALS DETECTED` 并显示具体项目，不会报告成功。某些系统级自保护可能需要在阿里云控制台关闭后重跑。
-
-脚本不会使用模糊的 `pkill -f`，systemd 清理只针对已知 Agent unit 名称或明确引用 Agent 路径/程序的 unit；`cloud-init`、`systemd`、`sshd`、`lvm2-monitor` 和 `mdmonitor` 会被保留。Cron 清理只移除命中 Alibaba Agent 标识的行，并保留文件中的其他任务。
-
-包卸载会识别 Debian/Ubuntu 的 `dpkg`/`apt` 和 RHEL 系的 `rpm`/`dnf`/`yum`，只卸载名称精确匹配已知 Agent 的包。
-
-脚本会执行：
-
-1. 检测 Alibaba Cloud Agent
-2. 停止相关服务
-3. 禁用开机启动
-4. 尝试使用官方卸载方式
-5. 清理残留进程
-6. 清理已知 Agent 文件和目录
-7. 清理相关 systemd unit
-8. 检查 Cron 残留
-9. 检查残留进程
-10. 检查 Agent 网络连接
-11. 最终执行完整检查
-
-## 🚀 一键运行
-
-以 `root` 身份执行：
+## 一键清理（阿里云 / 腾讯云通用）
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/krililrify/alibaba/main/install.sh)
 ```
 
-或者使用 wget：
+或使用 wget：
 
 ```bash
 bash <(wget -qO- https://raw.githubusercontent.com/krililrify/alibaba/main/install.sh)
 ```
 
-## 🧹 清理内容
+**不带参数即执行清理。** 无需手动选择云厂商。自动检测使用已知安装路径、精确进程名和已知 systemd 服务名，不访问云元数据、不按主机名猜测厂商。同一台机器发现两家的组件时，两套流程都会执行；一方失败仍会继续处理另一方，最终返回失败状态。没有发现受支持组件时不做修改。
 
-### Security Center / Aegis
+入口已内置两家的处理代码，支持上述进程替换运行方式，不需要从当前目录寻找其他脚本，也不额外下载腾讯云处理脚本。
 
-清理：
-
-```text
-AliYunDun
-AliYunDunMonitor
-AliYunDunUpdate
-/usr/local/aegis
-```
-
-### CloudMonitor
-
-清理：
-
-```text
-argusagent
-cloudmonitor.service
-/usr/local/cloudmonitor
-```
-
-### Cloud Assistant
-
-清理：
-
-```text
-aliyun-service
-aliyun.service
-/usr/local/share/aliyun-assist
-```
-
-### Logtail / LoongCollector
-
-如果检测到，也会尝试清理：
-
-```text
-loongcollector
-ilogtail
-logtail
-```
-
-## 🛡️ 不会删除什么？
-
-本项目不会因为名称中包含 `cloud`、`monitor` 或 `agent` 就进行暴力删除。
-
-以下正常系统组件会保留：
-
-* `cloud-init`
-* `systemd`
-* `sshd`
-* `lvm2-monitor`
-* `mdmonitor`
-* Linux kernel services
-* 其他非 Alibaba Cloud Agent
-
-这样可以尽量避免影响 ECS 的正常启动和 SSH 登录。
-
-## 🔍 最终检查
-
-脚本执行结束后，会自动检查：
-
-```text
-✓ Agent processes
-✓ systemd services
-✓ Agent directories
-✓ systemd unit files
-✓ Network connections
-```
-
-仅当最终状态满足脚本检查项时显示成功。Aegis 自保护或其他守护机制可能阻止自动卸载；此时请根据失败结果处理残留，再重新运行脚本。
-
-建议清理完成后重启服务器：
+## 仅检测，不卸载
 
 ```bash
-reboot
+bash <(curl -fsSL https://raw.githubusercontent.com/krililrify/alibaba/main/install.sh) --inspect
 ```
 
-重启后可以再次检查：
+输出检测到的厂商组件和命中的安装路径；不会运行卸载程序、停止服务或写入清理日志。检测范围仅限已知组件，不是服务器完整软件审计。
+
+也可以先下载后运行，以便发现下载失败：
 
 ```bash
-ps auxww | grep -Ei 'aliyun|aliyundun|aegis|argusagent|cloudmonitor|loongcollector|ilogtail|logtail' | grep -v grep
+curl -fSL https://raw.githubusercontent.com/krililrify/alibaba/main/install.sh -o /tmp/cloud-agent-cleaner.sh &&
+bash /tmp/cloud-agent-cleaner.sh --inspect
+# 确认后清理：
+bash /tmp/cloud-agent-cleaner.sh --apply
 ```
 
-## ⚠️ 注意
+## 清理范围
 
-卸载这些 Agent 后，依赖它们的 Alibaba Cloud 功能可能无法继续使用，例如：
+| 厂商 | 组件 | 处理方式 |
+| --- | --- | --- |
+| 阿里云 | Security Center / Aegis | 官方卸载尝试、残留进程与文件清理 |
+| 阿里云 | CloudMonitor | 停止及卸载、已知残留清理 |
+| 阿里云 | Cloud Assistant | 已知服务、进程、目录及包清理 |
+| 阿里云 | Logtail / LoongCollector | 检测到时清理 |
+| 腾讯云 | BaradAgent | 调用本机官方卸载程序 |
+| 腾讯云 | Sgagent / Stargate | 调用本机官方卸载程序 |
+| 腾讯云 | YunJing（YDService / YDLive） | 调用本机官方卸载程序，兼容二进制 .sh 文件 |
 
-* Cloud Assistant 远程命令
-* CloudMonitor 主机级监控
-* Security Center 主机安全功能
-* Logtail / LoongCollector 日志采集
+### 腾讯云
 
-Alibaba Cloud ECS 本身提供的部分基础平台监控并不一定依赖这些 Agent，因此卸载后控制台仍可能显示 CPU、网络流量等基础数据。
+支持的本机卸载路径：
 
-## 📌 适用场景
+- `/usr/local/qcloud/monitor/barad/admin/uninstall.sh`
+- `/usr/local/qcloud/stargate/admin/uninstall.sh`
+- `/usr/local/qcloud/YunJing/uninst.sh`
+- `/var/lib/qcloud/YunJing/uninst.sh`
 
-适合以下场景：
+从卸载程序所在目录直接执行，日志位于权限受限的 `/var/tmp/tencent-cleanup.*`。
+程序返回错误或存在受检进程、目录、已知服务或启动引用残留时，返回非零状态。不会强删整个 `/usr/local/qcloud`、修改共享 cron 或绕过防卸载保护；需要时在腾讯云控制台关闭防卸载后重试。
 
-* 新购买 Alibaba Cloud ECS 后进行初始化
-* 不需要 Alibaba Cloud 主机监控
-* 不使用 Cloud Assistant
-* 不使用 Security Center
-* 希望减少后台 Agent
-* 希望降低不必要的资源占用
-* 希望拥有一个可重复执行的一键清理脚本
+**保留 TAT 自动化助手 `tat_agent`、Nyanpass 的 `rel_nodeclient` 和其他未知组件。**
+只检测到 TAT 时不会触发腾讯云清理。原有独立入口 `tencent.sh --inspect / --apply` 仍可使用。
 
-## 📂 项目结构
+### 阿里云
 
-```text
-alibaba/
-├── install.sh
-├── README.md
-└── README_EN.md
+沿用原有清理流程：尝试官方卸载，停止/禁用已识别服务，处理受支持 Agent 的进程、文件、软件包及启动项，最后验证残留。不会按通用的 `cloud`、`monitor`、`agent` 关键词删除任意软件。
+
+Aegis 自保护可能阻止卸载。脚本会尝试处理文件属性并清理，但无法保证绕过内核保护；存在残留时会报告失败。请根据报告处理，必要时先在控制台关闭自保护。诊断日志：`/tmp/alibaba-agent-cleanup-diag.log`。
+
+## 影响与验证
+
+卸载后，相应的云监控指标上报、主机安全防护、阿里云远程命令和日志采集能力可能停止。
+平台自身提供的基础监控仍可能显示，不代表 Agent 没卸载。
+
+保留 cloud-init、SSH、正常系统服务和网络配置；自动检测和残留检查只覆盖脚本列出的组件，不能保证识别所有版本或自定义安装路径。
+
+每个已调用的清理流程都会执行自己的最终检查；仅当所有已调用流程返回成功时，统一入口显示 `Unified cleanup: SUCCESS`。失败会返回非零退出码。建议维护期间按需重启，重启后再执行 `--inspect`，检查组件是否重新出现。
+
+验证情况：
+- 腾讯云后端已在 Ubuntu 22.04.5 LTS 实例完成 BaradAgent / Sgagent / YunJing 卸载验证。
+- 统一入口通过 Bash 语法检查及隔离的路由测试，覆盖单厂商、双厂商、无组件、只检测、参数错误和失败传播。
+- 统一入口尚未在两家真实实例上全面回归；模拟测试不会运行真实卸载程序。
+
+## 项目结构
+
+- `install.sh`：统一自动检测与清理入口（默认清理）
+- `tencent.sh`：腾讯云独立入口（默认只检测）
+- `tests/test_routing.py`：隔离的入口路由测试
+- `README.md` / `README_EN.md`：中英文说明
+
+开发验证：
+
+```bash
+bash -n install.sh
+python3 tests/test_routing.py
 ```
 
-## 📄 License
+## 官方参考
 
-MIT License
+- [腾讯云监控组件卸载](https://cloud.tencent.com/document/product/248/53584)
+- [腾讯云主机安全卸载](https://cloud.tencent.com/document/product/296/12236)
