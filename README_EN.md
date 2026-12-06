@@ -1,197 +1,71 @@
-## Tencent Cloud support
+# Cloud Agent Cleaner
 
-Use the separate `tencent.sh` entry point. The existing `install.sh` remains Alibaba-only.
+A unified entry point for supported Alibaba Cloud ECS and Tencent Cloud CVM / Lighthouse host agents.
 
-As root, download and inspect without changing the server:
-
-```bash
-curl -fSL https://raw.githubusercontent.com/krililrify/alibaba/main/tencent.sh -o /tmp/tencent-cleaner.sh && bash /tmp/tencent-cleaner.sh --inspect
-```
-
-To remove BaradAgent, Sgagent and YunJing using their locally installed official uninstallers:
-
-```bash
-bash /tmp/tencent-cleaner.sh --apply
-```
-
-Host metrics and security features relying on these agents will stop. TAT, rel_nodeclient, cloud-init, SSH and unrelated qcloud files are preserved. Unknown processes require executable-path and service inspection.
-
-The script runs each uninstaller from its own directory, saves private logs in `/var/tmp/tencent-cleanup.*`, and returns nonzero on uninstall failure or checked residuals. It does not force-delete the qcloud directory, edit shared cron files or bypass uninstall protection. Disable uninstall protection in the cloud console if required, then retry. Checks cover listed agent paths, known service names and startup references, rather than every Tencent component.
-
-Validated with syntax and argument checks only; actual removal has not yet been tested on a Tencent instance.
-
-Official references: [Monitoring uninstall](https://cloud.tencent.com/document/product/248/53584), [Host security uninstall](https://cloud.tencent.com/document/product/296/12236).
-
----
-
-# Alibaba Cloud Cleaner
-
-A one-click cleaner for pre-installed Alibaba Cloud host-level agents on ECS instances.
-
-If you have purchased an Alibaba Cloud ECS instance but do not need CloudMonitor, Security Center, Cloud Assistant, or other host-level agents, this script can detect, uninstall, and clean up their remaining components.
-
-## ✨ Features
-
-This project targets the following Alibaba Cloud host agents:
-
-* Alibaba Cloud Security Center / Aegis
-* Alibaba CloudMonitor Agent
-* Alibaba Cloud Assistant
-* Logtail / LoongCollector, if installed
-
-The script runs an eight-stage detect, stop/disable, official-uninstall attempt, attribute removal, exact process termination, file cleanup, systemd/cron cleanup, and final verification flow. Any detected residual is listed and causes a non-zero exit status. It prints `Alibaba Cloud Agent Cleanup: SUCCESS` only when its final checks pass.
-
-**Aegis self-protection:** The script prefers an available local official uninstaller, or tries to fetch one from Alibaba's official endpoint. An uninstaller failure does not count as success: cleanup and verification continue. The script checks agent directories for immutable (`i`) and append-only (`a`) attributes and attempts to clear them before removal, then terminates Aegis processes by exact process name or confirmed agent path. If kernel-level protection, self-protection, or permissions still prevent stopping or deletion, the result is `FAILED / RESIDUALS DETECTED` with the remaining items. Some protection may need to be disabled in the Alibaba Cloud console before rerunning.
-
-The script does not use fuzzy `pkill -f` matching. It removes systemd units only when their names identify a known agent or their contents explicitly reference an agent path/program. `cloud-init`, `systemd`, `sshd`, `lvm2-monitor`, and `mdmonitor` are protected. Cron cleanup removes only lines matching Alibaba agent identifiers and preserves other jobs in each file.
-
-Package removal detects Debian/Ubuntu `dpkg`/`apt` and RHEL-family `rpm`/`dnf`/`yum`; it removes only packages with exact known-agent names.
-
-The script performs:
-
-1. Detect Alibaba Cloud agents
-2. Stop related services
-3. Disable automatic startup
-4. Attempt official uninstall procedures
-5. Kill remaining agent processes
-6. Remove known agent files and directories
-7. Clean related systemd units
-8. Check for Cron remnants
-9. Check for remaining processes
-10. Check for agent network connections
-11. Perform a final verification
-
-## 🚀 One-Click Installation
-
-Run as `root`:
+## Run as root
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/krililrify/alibaba/main/install.sh)
 ```
 
-Or using wget:
+The default action is cleanup. Installed paths, exact process names and known systemd service names select the provider backends. No cloud metadata request is made. If both providers' components are detected, both backends run; a failure in one does not prevent the other from running, but the final status is nonzero. No supported components means no changes.
+
+Both backends are embedded, so process substitution works without sibling files or an additional Tencent script download.
+
+## Inspect only
 
 ```bash
-bash <(wget -qO- https://raw.githubusercontent.com/krililrify/alibaba/main/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/krililrify/alibaba/main/install.sh) --inspect
 ```
 
-## 🧹 What It Removes
+This reports provider detection and matching installed paths without running uninstallers, stopping services or writing cleanup logs. It is not a full inventory.
 
-### Security Center / Aegis
-
-Removes:
-
-```text
-AliYunDun
-AliYunDunMonitor
-AliYunDunUpdate
-/usr/local/aegis
-```
-
-### CloudMonitor
-
-Removes:
-
-```text
-argusagent
-cloudmonitor.service
-/usr/local/cloudmonitor
-```
-
-### Cloud Assistant
-
-Removes:
-
-```text
-aliyun-service
-aliyun.service
-/usr/local/share/aliyun-assist
-```
-
-### Logtail / LoongCollector
-
-If detected, the script also attempts to remove:
-
-```text
-loongcollector
-ilogtail
-logtail
-```
-
-## 🛡️ What It Does NOT Remove
-
-The script does not blindly remove anything containing `cloud`, `monitor`, or `agent`.
-
-The following normal system components are intentionally preserved:
-
-* `cloud-init`
-* `systemd`
-* `sshd`
-* `lvm2-monitor`
-* `mdmonitor`
-* Linux kernel services
-* Other non-Alibaba Cloud agents
-
-This is designed to reduce the risk of affecting normal ECS boot and SSH functionality.
-
-## 🔍 Final Verification
-
-After cleanup, the script automatically checks:
-
-```text
-✓ Agent processes
-✓ systemd services
-✓ Agent directories
-✓ systemd unit files
-✓ Network connections
-```
-
-The script reports success only when all of its final checks pass. Aegis self-protection or another supervisor may prevent automatic removal; resolve the specific residuals reported by the script and run it again.
-
-A reboot is recommended after cleanup:
+For explicit download error handling:
 
 ```bash
-reboot
+curl -fSL https://raw.githubusercontent.com/krililrify/alibaba/main/install.sh -o /tmp/cloud-agent-cleaner.sh &&
+bash /tmp/cloud-agent-cleaner.sh --inspect
+# Apply cleanup:
+bash /tmp/cloud-agent-cleaner.sh --apply
 ```
 
-After reboot, you can verify again:
+## Scope
+
+| Provider | Supported components | Method |
+| --- | --- | --- |
+| Alibaba | Aegis / Security Center, CloudMonitor, Cloud Assistant, Logtail / LoongCollector | Existing official-uninstall attempts and targeted residual cleanup |
+| Tencent | BaradAgent, Sgagent / Stargate, YunJing (YDService / YDLive) | Local official uninstallers followed by residual checks |
+
+Tencent uninstallers are executed directly from their own directories, including binary files named `.sh`. Supported locations:
+
+- `/usr/local/qcloud/monitor/barad/admin/uninstall.sh`
+- `/usr/local/qcloud/stargate/admin/uninstall.sh`
+- `/usr/local/qcloud/YunJing/uninst.sh`
+- `/var/lib/qcloud/YunJing/uninst.sh`
+
+Private Tencent logs are saved under `/var/tmp/tencent-cleanup.*`. Uninstaller errors or checked residual processes, directories, known services or startup references cause a nonzero exit. No blanket qcloud deletion, shared cron edits or uninstall-protection bypass is attempted. Use the cloud console to disable uninstall protection if needed.
+
+Tencent TAT (`tat_agent`), Nyanpass (`rel_nodeclient`), cloud-init, SSH and unrelated components are preserved. TAT alone does not trigger cleanup. The standalone `tencent.sh` remains available and defaults to inspection.
+
+Alibaba uses the existing cleanup implementation, including official-uninstall attempts, supported process/file/package/startup cleanup and final verification. Aegis protection may prevent removal; residuals cause failure. Some protection must be disabled through the cloud console. Alibaba diagnostics: `/tmp/alibaba-agent-cleanup-diag.log`.
+
+## Effects and verification
+
+Agent-dependent monitoring, host security, Alibaba remote commands and log collection may stop. Infrastructure metrics may remain visible independently of host agents.
+
+Detection and verification cover listed components rather than every version or custom installation. The unified entry prints success only if every invoked backend passes its checks. It returns nonzero if any fails. Reboot during maintenance if needed and inspect again afterwards.
+
+The Tencent backend was exercised on an Ubuntu 22.04.5 LTS instance to remove BaradAgent / Sgagent / YunJing. The unified entry passed Bash syntax and isolated routing tests, including single-provider, both-provider, absent-agent, inspection, invalid-argument and failure cases. Full live regression on both providers has not been performed.
+
+## Files and development checks
+
+- `install.sh`: unified entry, defaults to cleanup
+- `tencent.sh`: standalone Tencent entry, defaults to inspection
+- `tests/test_routing.py`: routing tests that never run real uninstallers
 
 ```bash
-ps auxww | grep -Ei 'aliyun|aliyundun|aegis|argusagent|cloudmonitor|loongcollector|ilogtail|logtail' | grep -v grep
+bash -n install.sh
+python3 tests/test_routing.py
 ```
 
-## ⚠️ Important
-
-Removing these agents may disable Alibaba Cloud features that depend on them, including:
-
-* Cloud Assistant remote commands
-* CloudMonitor host-level monitoring
-* Security Center host protection
-* Logtail / LoongCollector log collection
-
-Some basic ECS infrastructure monitoring may still remain visible in the Alibaba Cloud console because it does not necessarily depend on these host agents.
-
-## 📌 Use Cases
-
-This project is useful for:
-
-* Initializing newly purchased Alibaba Cloud ECS instances
-* Removing unwanted host monitoring agents
-* Servers that do not use Cloud Assistant
-* Servers that do not use Security Center
-* Reducing unnecessary background processes
-* Reducing unnecessary resource usage
-* Repeated one-click cleanup during server deployment
-
-## 📂 Project Structure
-
-```text
-alibaba/
-├── install.sh
-├── README.md
-└── README_EN.md
-```
-
-## 📄 License
-
-MIT License
+Official references: [Tencent monitoring uninstall](https://cloud.tencent.com/document/product/248/53584), [Tencent host security uninstall](https://cloud.tencent.com/document/product/296/12236).
