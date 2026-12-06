@@ -1,4 +1,50 @@
 #!/usr/bin/env bash
+# Unified Alibaba Cloud / Tencent Cloud host-agent cleaner.
+# Default applies cleanup only for detected supported components.
+set -uo pipefail
+export LC_ALL=C
+mode=--apply
+if (( $# > 1 )); then echo "Usage: bash install.sh [--apply|--inspect|--help]" >&2; exit 2; fi
+case "${1:---apply}" in
+    --apply|--inspect) mode=${1:---apply};;
+    --help|-h) echo "Usage: bash install.sh [--apply|--inspect|--help]"; exit 0;;
+    *) echo "Unknown option: $1" >&2; exit 2;;
+esac
+[[ $(uname -s) == Linux ]] || { echo "ERROR: Linux only." >&2; exit 2; }
+[[ $EUID -eq 0 ]] || { echo "ERROR: run as root." >&2; exit 2; }
+
+# Detect installed components, not a hostname, cloud DNS or metadata request.
+# A migrated VM can contain agents from both providers; run both in that case.
+ALI_ROOTS=(/usr/local/aegis /usr/local/cloudmonitor /usr/local/share/aliyun-assist /usr/local/share/assist-daemon /usr/local/aliyun-assist /usr/local/ilogtail /usr/local/loongcollector /opt/loongcollector /etc/ilogtail /etc/loongcollector /etc/cloudmonitor /usr/sbin/aliyun-service)
+TENCENT_ROOTS=(/usr/local/qcloud/monitor/barad /usr/local/qcloud/stargate /usr/local/qcloud/YunJing /var/lib/qcloud/YunJing)
+has_paths(){
+    local path
+    for path in "$@"; do
+        if [[ -e $path || -L $path ]]; then echo "  Installed path: $path"; return 0; fi
+    done
+    return 1
+}
+has_processes(){
+    local pattern=$1
+    ps -eo comm= 2>/dev/null | grep -Eq "$pattern"
+}
+has_units(){
+    command -v systemctl >/dev/null || return 1
+    systemctl list-unit-files --no-legend --no-pager 2>/dev/null | awk '{print $1}' | grep -Eq "$1"
+}
+detect_alibaba(){
+    has_paths "${ALI_ROOTS[@]}" ||
+    has_processes '^(AliYunDun|AliYunDunMonito|AliYunDunMonitor|AliYunDunUpdate|AliHips|aegis|argusagent|aliyun-service|assist-daemon|AssistDaemon|loongcollector|ilogtail|logtail|logtaild)$' ||
+    has_units '^(aegis|aegis_update|aliyun|cloudmonitor|aliyun-assist|assist-daemon|AssistDaemon|loongcollector|ilogtail|logtaild)\.service$'
+}
+detect_tencent(){
+    has_paths "${TENCENT_ROOTS[@]}" ||
+    has_processes '^(barad_agent|sgagent|YDService|YDLive)$' ||
+    has_units '^(barad_agent|barad|sgagent|stargate|yunjing|YunJing|YDService|YDLive)\.service$'
+}
+
+# Embedded backends keep bash <(curl ...) usable without extra downloads.
+run_alibaba() (
 # Alibaba Cloud ECS host-agent cleaner. Run as root.
 set -u
 export LC_ALL=C
@@ -299,3 +345,127 @@ if ((${#RESIDUALS[@]})); then
     exit 1
 fi
 printf '\n============================================================\n Alibaba Cloud Agent Cleanup: SUCCESS\n============================================================\nAll checked processes, services, directories, systemd units, cron entries, rc.local references, and agent network connections are absent.\n'
+
+)
+run_tencent() (
+    set -- --apply
+# Tencent Cloud host-agent uninstaller. Default: read-only inspection.
+set -uo pipefail
+export LC_ALL=C
+mode=${1:---inspect}
+case "$mode" in --inspect|--apply) ;; --help|-h) echo "Usage: bash tencent.sh [--inspect|--apply]"; exit 0;; *) echo "Unknown option: $mode" >&2; exit 2;; esac
+[[ $(uname -s) == Linux ]] || { echo "Linux only." >&2; exit 2; }
+[[ $EUID -eq 0 ]] || { echo "Run with sudo/root." >&2; exit 2; }
+roots=(/usr/local/qcloud/monitor/barad /usr/local/qcloud/stargate /usr/local/qcloud/YunJing /var/lib/qcloud/YunJing)
+scripts=(/usr/local/qcloud/monitor/barad/admin/uninstall.sh /usr/local/qcloud/stargate/admin/uninstall.sh /usr/local/qcloud/YunJing/uninst.sh /var/lib/qcloud/YunJing/uninst.sh)
+# TAT and unknown agents are reported, never removed.
+matches(){
+    local p exe
+    for p in /proc/[0-9]*; do
+        exe=$(readlink "$p/exe" 2>/dev/null) || continue
+        case "$exe" in
+            /usr/local/qcloud/monitor/barad/*|/usr/local/qcloud/stargate/*|/usr/local/qcloud/YunJing/*|/var/lib/qcloud/YunJing/*)
+                printf '%s %s\n' "${p##*/}" "$exe";;
+        esac
+    done
+}
+inventory(){
+    echo "== OS =="; cat /etc/os-release 2>/dev/null || true
+    echo "== Known target processes (PID / executable) =="; matches
+    echo "== Related process names (not proof of ownership) =="
+    ps -eo pid,ppid,comm | awk 'NR==1 || $3 ~ /^(YDService|YDLive|barad_agent|sgagent|tat_agent|rel_nodeclient)$/'
+    echo "== Known target directories =="
+    local d
+    for d in "${roots[@]}"; do [[ ! -e $d && ! -L $d ]] || printf '%s\n' "$d"; done
+    echo "== Related service names =="
+    if command -v systemctl >/dev/null; then
+        systemctl list-unit-files --no-pager --no-legend 2>/dev/null | awk 'tolower($1) ~ /barad|stargate|sgagent|yunjing|ydservice|ydlive|tat_agent|nodeclient/' || true
+    fi
+    echo "== Available local uninstallers =="
+    for d in "${scripts[@]}"; do [[ ! -f $d ]] || ls -l "$d"; done
+}
+inventory
+[[ $mode == --apply ]] || { echo "Inspection only. Use --apply to uninstall BaradAgent, Sgagent and YunJing."; exit 0; }
+echo "Uninstalling host monitoring and host security. Their console metrics/security features will stop."
+echo "TAT, rel_nodeclient, cloud-init, SSH and unrelated qcloud files are preserved."
+umask 077
+logdir=$(mktemp -d /var/tmp/tencent-cleanup.XXXXXXXX) || exit 1
+echo "Logs: $logdir"
+failed=0
+for script in "${scripts[@]}"; do
+    [[ -f $script ]] || continue
+    # Run from the vendor script's own directory for relative-path compatibility.
+    name=${script#/}; name=${name//\//_}
+    if (cd -- "${script%/*}" && "./${script##*/}") > "$logdir/$name.log" 2>&1; then
+        echo "Uninstaller exited successfully: $script"
+    else
+        echo "Uninstaller failed: $script (see log; use cloud console if uninstall protection is enabled)"
+        failed=1
+    fi
+done
+echo "== Final verification =="
+remaining=$(matches)
+if [[ -n $remaining ]]; then printf 'Processes remain:\n%s\n' "$remaining"; failed=1; fi
+for d in "${roots[@]}"; do
+    if [[ -e $d || -L $d ]]; then echo "Directory remains (manual inspection required): $d"; failed=1; fi
+done
+# Inspect startup references without editing shared files or user jobs.
+re='/usr/local/qcloud/(monitor/barad|stargate|YunJing)(/|[[:space:]]|$)|/var/lib/qcloud/YunJing(/|[[:space:]]|$)'
+for f in /etc/crontab /etc/cron.d/* /var/spool/cron/* /var/spool/cron/crontabs/* /etc/rc.local /etc/rc.d/rc.local; do
+    [[ -f $f ]] || continue
+    if grep -Eq "$re" "$f"; then echo "Startup reference remains: $f"; failed=1; fi
+done
+if command -v systemctl >/dev/null; then
+    while read -r unit _; do
+        [[ $unit =~ ^(barad_agent|barad|sgagent|stargate|yunjing|YunJing|YDService|YDLive)\.service$ ]] || continue
+        if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+            echo "Active/enabled service remains: $unit"; failed=1
+        fi
+    done < <(systemctl list-unit-files --no-pager --no-legend 2>/dev/null)
+fi
+if (( failed )); then
+    echo "FAILED / RESIDUALS DETECTED. No forced deletion was attempted. Logs: $logdir"
+    exit 1
+fi
+echo "SUCCESS: checked target processes, directories and startup references are absent."
+echo "Scope: BaradAgent / Sgagent / YunJing only; other components are not covered."
+
+)
+
+echo "Cloud Agent Cleaner v4.0.0 ($mode)"
+ali_detected=0; tencent_detected=0
+echo "Detecting Alibaba Cloud components..."
+if detect_alibaba; then ali_detected=1; echo "Alibaba Cloud components detected."; fi
+echo "Detecting Tencent Cloud components..."
+if detect_tencent; then tencent_detected=1; echo "Tencent Cloud components detected."; fi
+
+if [[ $mode == --inspect ]]; then
+    echo "Inspection only: Alibaba=$ali_detected Tencent=$tencent_detected"
+    echo "Targets: Alibaba supported agents; Tencent BaradAgent / Sgagent / YunJing."
+    echo "Tencent TAT and unknown components (including Nyanpass) are preserved."
+    exit 0
+fi
+if (( ! ali_detected && ! tencent_detected )); then
+    echo "No supported installed agents detected. Nothing changed."
+    exit 0
+fi
+
+status=0
+if (( ali_detected )); then
+    echo "== Alibaba Cloud cleanup =="
+    if run_alibaba; then echo "Alibaba backend: SUCCESS"; else
+        echo "Alibaba backend: FAILED (see details above)"; status=1
+    fi
+fi
+if (( tencent_detected )); then
+    echo "== Tencent Cloud cleanup =="
+    if run_tencent; then echo "Tencent backend: SUCCESS"; else
+        echo "Tencent backend: FAILED (see details above)"; status=1
+    fi
+fi
+if (( status )); then
+    echo "Unified cleanup: FAILED / review backend residuals."
+else
+    echo "Unified cleanup: SUCCESS (checks passed for detected supported components)."
+fi
+exit "$status"
